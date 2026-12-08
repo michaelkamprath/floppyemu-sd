@@ -225,16 +225,40 @@ copy_file() {  # copy one file's data and modification time - no macOS metadata,
     touch -r "$1" "$2" 2>/dev/null || true
 }
 
-require_images() {  # every image argument must be an existing local file
+require_images() {  # every image argument must be an existing, readable local
+                   # file - checked before anything on the card changes
     local img
     for img in "$@"; do
-        [ -f "$img" ] && continue
+        if [ -f "$img" ]; then
+            [ -r "$img" ] || die "can't read $img (check its permissions) - nothing was copied"
+            continue
+        fi
         case "$img" in */) img="${img%/}"; [ -n "$img" ] || img=/ ;; esac
         case "${img##*/}" in
             *.*) die "no such image: $img" ;;
             *)   die "no such image: $img (to copy into a folder on the card, use --to $img/)" ;;
         esac
     done
+}
+
+card_cluster_kb() {  # card -> its cluster size in KB: what a 1-byte file takes up
+    local probe="$1/.femu-sd-probe.$$" kb=""
+    printf x > "$probe" 2>/dev/null && kb=$(du -k "$probe" | awk '{print $1}')
+    rm -f "$probe" "$1/._${probe##*/}"
+    case "$kb" in ''|*[!0-9]*|0) kb=64 ;; esac   # unknown: assume the largest FAT cluster
+    printf '%s\n' "$kb"
+}
+
+room_for() {  # card target image -> true if the image fits in the card's free
+              # space plus the space the target's old copy would give back
+    local card="$1" target="$2" img="$3" clus need free old=0
+    clus=$CLUSTER_KB
+    # whole clusters for the data, plus one for a directory that may have to grow
+    need=$(( ( $(fsize "$img") + clus * 1024 - 1 ) / (clus * 1024) * clus + clus ))
+    free=$(df -Pk "$card" | awk 'NR==2 {print $4}')
+    [ -f "$target" ] && old=$(du -k "$target" | awk '{print $1}')
+    ROOM_NEED=$need ROOM_HAVE=$((free + old))
+    [ "$need" -le "$ROOM_HAVE" ]
 }
 
 push_fail() {  # die, but first lock the target again if push unlocked it
@@ -253,9 +277,19 @@ cmd_push() {
             || say "note: ${img##*/} isn't a file type FloppyEmu loads - copying anyway"
     done
     require_writable "$card"
+    CLUSTER_KB=$(card_cluster_kb "$card")
     for img in "$@"; do
         target=$(resolve_dest "$card" "$dest" "$img" $#) || exit 1
         show="${target#"$card"/}"
+        # a different-size image replaces the card's copy by emptying it and
+        # copying in, so make sure the new one fits before emptying anything
+        if ! { [ -f "$target" ] && [ "$(fsize "$img")" -eq "$(fsize "$target")" ]; } \
+           && ! room_for "$card" "$target" "$img"; then
+            if [ -f "$target" ]; then
+                die "not enough room on $card for $img: it needs ${ROOM_NEED} KB, and the card has ${ROOM_HAVE} KB counting the copy it would replace. $show was not changed."
+            fi
+            die "not enough room on $card for $img: it needs ${ROOM_NEED} KB, and the card has ${ROOM_HAVE} KB free."
+        fi
         # a locked image FILE on the card (FAT read-only flag, not the card's
         # lock switch) is write-protected on the Emu: unlock it to write, and
         # lock it again afterwards
@@ -274,7 +308,10 @@ cmd_push() {
             # and any directory growth - is allocated before the data
             : > "$target" || push_fail "couldn't create $show"
             sync
-            copy_file "$img" "$target" || push_fail "copy failed for $img"
+            # the image was readable and fits, so this fails only on a real
+            # read or write error - by then the card's old copy is gone
+            copy_file "$img" "$target" \
+                || push_fail "copy failed for $img - $show on the card is incomplete now. Fix the problem above and push it again."
             say "installed: $img -> $show"
         fi
         if [ "$relock" = 1 ]; then

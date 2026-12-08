@@ -58,6 +58,11 @@ What `push` does that `cp` doesn't:
   **in place** (`dd conv=notrunc`) — the file keeps its clusters, so an
   image the Emu already loads can never become fragmented by an update.
   Raw floppy images are fixed-size, so this covers the everyday case.
+- An image of a **different size** replaces the card's copy by emptying it
+  and copying in, which reuses its clusters. Before emptying anything,
+  `push` checks that every image can be read and that the new one fits
+  (free space plus what the old copy gives back). If not, it stops and the
+  card's copy is untouched.
 - Fresh copies are made with Spotlight indexing disabled and the
   AppleDouble droppings cleaned up once the whole batch is done (deleting
   them between copies leaves holes the next copy would fragment into).

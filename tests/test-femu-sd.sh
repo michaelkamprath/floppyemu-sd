@@ -204,7 +204,20 @@ else
     run "$FEMU" v2/keep.dsk "$CARD"
     chmod 644 v2/keep.dsk
     expect_rc 1
+    expect_out "can't read v2/keep.dsk"
     expect "card copy unchanged" same keep.dsk "$CARD/keep.dsk"
+fi
+
+t "a batch with an unreadable image copies nothing"
+if [ "$(id -u)" = 0 ]; then
+    skip "running as root, which can read an unreadable file - run as a normal user"
+else
+    mkimg v2/first.dsk 300; mkimg v2/second.dsk 300; chmod 000 v2/second.dsk
+    run "$FEMU" v2/first.dsk v2/second.dsk "$CARD"
+    chmod 644 v2/second.dsk
+    expect_rc 1
+    expect_out "can't read v2/second.dsk"
+    expect "first image not copied either" test ! -e "$CARD/first.dsk"
 fi
 
 t "a push that doesn't fit on the card leaves the card's copy intact"
@@ -215,8 +228,17 @@ mkimg v2/roomy.dsk 3000    # needs ~3 MB; ~1 MB free + the 800 KB it replaces
 OUT="card free space after filler: $(df -k "$CARD" | awk 'NR==2 {print $4}') KB"
 run "$FEMU" v2/roomy.dsk "$CARD"
 expect_rc 1
+expect_out "not enough room"
+expect_out "roomy.dsk was not changed"
 expect "card copy unchanged" same roomy.dsk "$CARD/roomy.dsk"
-rm -f "$CARD/filler.bin"
+
+t "a push that fits only by reusing the old copy's space succeeds"
+# ~1 MB free + 800 KB given back by the old copy: room for 1,500 KB
+mkimg v2/roomy.dsk 1500
+run "$FEMU" v2/roomy.dsk "$CARD"
+expect_rc 0
+expect "new copy installed" same v2/roomy.dsk "$CARD/roomy.dsk"
+rm -f "$CARD/filler.bin" "$CARD/roomy.dsk"
 
 # ------------------------------------------------------------- list
 t "list shows folders, spaces, and archive notes"
