@@ -177,16 +177,46 @@ expect_rc 0
 expect "contents updated" same v2/Lode.dsk "$CARD/Mac/Lode.dsk"
 expect "still locked" locked "$CARD/Mac/Lode.dsk"
 
-t "#3 a failed push onto a locked file leaves it locked"
+t "#3 a failed push onto a locked file leaves it locked, contents intact"
 if [ "$(id -u)" = 0 ]; then
     skip "running as root, which can read an unreadable file - run as a normal user"
 else
+    cp "$CARD/Mac/Lode.dsk" v2/Lode.before
     mkimg v2/Lode.dsk 700; chmod 000 v2/Lode.dsk
     run "$FEMU" v2/Lode.dsk --to Mac/ "$CARD"
     chmod 644 v2/Lode.dsk
     expect_rc 1
     expect "still locked" locked "$CARD/Mac/Lode.dsk"
+    expect "card copy unchanged" same v2/Lode.before "$CARD/Mac/Lode.dsk"
 fi
+
+# ------------------------------------------------------------- failed pushes
+# Replacing an image of a different size empties the card's copy before
+# copying into it (reusing its clusters). A push that fails must leave the
+# card's copy as it was - the card may have the only copy.
+
+t "a push of an unreadable image leaves the card's copy intact"
+if [ "$(id -u)" = 0 ]; then
+    skip "running as root, which can read an unreadable file - run as a normal user"
+else
+    mkimg keep.dsk 800; "$FEMU" keep.dsk "$CARD" >/dev/null 2>&1 </dev/null
+    mkimg v2/keep.dsk 900; chmod 000 v2/keep.dsk
+    run "$FEMU" v2/keep.dsk "$CARD"
+    chmod 644 v2/keep.dsk
+    expect_rc 1
+    expect "card copy unchanged" same keep.dsk "$CARD/keep.dsk"
+fi
+
+t "a push that doesn't fit on the card leaves the card's copy intact"
+mkimg roomy.dsk 800; "$FEMU" roomy.dsk "$CARD" >/dev/null 2>&1 </dev/null
+free_k=$(df -k "$CARD" | awk 'NR==2 {print $4}')
+dd if=/dev/zero of="$CARD/filler.bin" bs=1k count=$((free_k - 1024)) status=none 2>/dev/null
+mkimg v2/roomy.dsk 3000    # needs ~3 MB; ~1 MB free + the 800 KB it replaces
+OUT="card free space after filler: $(df -k "$CARD" | awk 'NR==2 {print $4}') KB"
+run "$FEMU" v2/roomy.dsk "$CARD"
+expect_rc 1
+expect "card copy unchanged" same roomy.dsk "$CARD/roomy.dsk"
+rm -f "$CARD/filler.bin"
 
 # ------------------------------------------------------------- list
 t "list shows folders, spaces, and archive notes"
