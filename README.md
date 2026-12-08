@@ -27,24 +27,30 @@ the Emu refused really was fragmented, every one it accepted was contiguous.
 ```
 femu-sd image.dsk                copy an image to the card, the safe way
 femu-sd push a.dsk b.po          several at once (push is the default verb)
-femu-sd image.dsk Games/Mac      into a folder on the card (created if needed)
-femu-sd image.dsk Mac/Lode.dsk   to a specific path and name on the card
+femu-sd a.dsk --to Games/Mac    into a folder on the card (created if needed)
+femu-sd a.dsk --to Mac/Lode.dsk  to a specific path and name on the card
 femu-sd list                     what FloppyEmu can load, folders included
 femu-sd check                    read the FAT: which files are contiguous?
 femu-sd repair                   repack a fragmented card (one-time fix)
+femu-sd repair --backup-dir DIR  ... keeping the backup in DIR
 femu-sd eject                    flush + eject
 ```
 
 The card is auto-detected (it's the mounted FAT volume); pass its mount
 point, like `/Volumes/SDCARD`, as the last argument if you have several.
 
-The optional destination after the image(s) is a path on the card, relative
-to its root (the root if omitted). It's treated as a **folder** if it ends
-in `/`, already exists as a folder on the card, or its last part has no
+`--to` gives the destination: a path on the card, relative to its root (the
+root if omitted), or a full path that starts with the card's mount point,
+like `/Volumes/SDCARD/Games/`. It's treated as a **folder** if it ends in
+`/`, already exists as a folder on the card, or its last part has no
 extension; otherwise it's the **full path and filename** to use (one image
-only). The last argument is only taken as the destination if it isn't an
-existing local file, and each install prints `source -> destination` so a
-typo can't slip by silently.
+only). An existing folder on the card can also be given by its full path
+without `--to` (`femu-sd a.dsk /Volumes/SDCARD/Games`).
+
+Every other argument is an image, so a mistyped image name stops with
+"no such image" instead of overwriting a file on the card, and a full path
+that isn't on a mounted card (a mistyped card name, say) is refused rather
+than created. Each install prints `source -> destination`.
 
 What `push` does that `cp` doesn't:
 
@@ -55,6 +61,13 @@ What `push` does that `cp` doesn't:
 - Fresh copies are made with Spotlight indexing disabled and the
   AppleDouble droppings cleaned up once the whole batch is done (deleting
   them between copies leaves holes the next copy would fragment into).
+- **Locked image files stay locked.** This is the per-file lock (Finder's
+  "Locked", the FAT read-only flag), not the card's lock switch: the Emu
+  uses it to write-protect that one disk. If the image on the card is
+  locked, `push` unlocks it to write and locks it again. A Finder lock on
+  your local copy is *not* carried over to the card. (If the card's lock
+  switch is on, the whole card is read-only and `push` stops before
+  writing anything.)
 
 `check` reads the FAT tables straight off the raw device (sudo, read-only,
 FAT16 and FAT32), walks every folder, and tells you *before* the Emu does.
@@ -75,10 +88,16 @@ around them. Reformatting is the only clean slate. Safety rails:
   drive or external disk, so it says so.
 - It refuses to start if the card is read-only (e.g. the lock switch is on)
   or there isn't room for the backup.
-- The backup is checked file-by-file against the card before anything is
-  erased, and the card is checked against the backup afterwards. The backup
-  is kept until you delete it, and if anything fails, it tells you how to
-  restore from it.
+- The backup is compared with the card **byte for byte** before anything
+  is erased, and the card is compared with the backup again afterwards.
+- The backup goes in `~/femu-sd-backups/<card>-<date>/` by default, not a
+  temp folder macOS might clean out. Choose another folder with
+  `--backup-dir DIR` (or the `FEMU_SD_BACKUPS` environment variable); repair
+  shows the folder before asking to continue, and refuses one that's on
+  the card itself. The backup is kept until you delete it, and if anything
+  fails, repair tells you how to restore from it.
+- Locked (write-protected) image files are recorded in the backup's
+  `locked.txt` and locked again after the copy back.
 
 ## File types
 
